@@ -10,6 +10,7 @@ const browser = spawn(process.env.CHROME || 'chromium', [
   '--headless','--disable-background-networking','--no-first-run',
   '--user-data-dir='+profile,'--remote-debugging-pipe'
 ], {stdio:['ignore','ignore','inherit','pipe','pipe']})
+const closed = new Promise(resolve => browser.once('close', resolve))
 let id=0, buf='', paused
 const pending=new Map()
 browser.stdio[4].setEncoding('utf8').on('data',chunk=>{
@@ -101,6 +102,7 @@ try{
   console.log(`Update ${version(previous)} -> ${version(candidate)}, reload and unlock passed`)
 }finally{
   browser.kill()
-  await new Promise(resolve=>browser.once('exit',resolve))
-  rmSync(profile,{recursive:true,force:true})
+  await closed
+  // Chrome helpers can still finish profile writes after the main process exits.
+  rmSync(profile, {recursive:true, force:true, maxRetries:8, retryDelay:100})
 }
