@@ -1,0 +1,136 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const sample = `<!DOCTYPE html><html><script type="application/offidia+json" id="offidia-doc">{"format":"offidia/notes"}</script></html>`
+
+func read(t *testing.T, p string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func fresh(t *testing.T) *store {
+	t.Helper()
+	s, err := initialize(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.dir.Close() })
+	return s
+}
+
+func TestStart(t *testing.T) {
+	s := fresh(t)
+	dir := s.dir.Name()
+	if !bytes.Equal(seed, read(t, s.path)) {
+		t.Fatal("seed mismatch")
+	}
+	if _, err := initialize(dir); err == nil {
+		t.Fatal("second writer")
+	}
+	tag, err := s.save(t.Context(), strings.NewReader(sample), s.tag)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.dir.Close()
+	again, err := initialize(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer again.dir.Close()
+	if again.tag != tag || string(read(t, s.path)) != sample {
+		t.Fatal("changed on restart")
+	}
+}
+
+func TestUnsafeStart(t *testing.T) {
+	for _, name := range []string{document, document + ".bak", document + ".previous", document + ".next", ".upload-123"} {
+		dir := t.TempDir()
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte("broken"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := initialize(dir); err == nil || string(read(t, p)) != "broken" {
+			t.Fatal(name)
+		}
+	}
+	dir := t.TempDir()
+	if err := os.Symlink("/dev/null", filepath.Join(dir, document)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := initialize(dir); err == nil {
+		t.Fatal("followed symlink")
+	}
+}
+
+func TestReadOnly(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can bypass permissions")
+	}
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0500); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := initialize(dir); err == nil {
+		t.Fatal("read-only directory accepted")
+	}
+}
+
+func TestBackupAndRollback(t *testing.T) {
+	s := fresh(t)
+	for range 2 {
+		if _, err := s.save(t.Context(), strings.NewReader(sample), s.tag); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.replace(s.path+".missing", "bad"); err == nil {
+		t.Fatal("rename succeeded")
+	}
+	if !bytes.Equal(seed, read(t, s.path+".bak")) || string(read(t, s.path)) != sample {
+		t.Fatal("rollback failed")
+	}
+	if err := os.Mkdir(s.path+".next", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.save(t.Context(), bytes.NewReader(seed), s.tag); err == nil {
+		t.Fatal("expected storage failure")
+	}
+	if !bytes.Equal(seed, read(t, s.path+".bak")) || string(read(t, s.path)) != sample {
+		t.Fatal("data loss")
+	}
+}
+
+func TestInterrupted(t *testing.T) {
+	s := fresh(t)
+	r, w := io.Pipe()
+	go func() { io.WriteString(w, sample); w.CloseWithError(io.ErrUnexpectedEOF) }()
+	if _, err := s.save(t.Context(), r, s.tag); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(s.dir.Name())
+	if err != nil || len(entries) != 1 || !bytes.Equal(seed, read(t, s.path)) {
+		t.Fatal("partial save")
+	}
+}
+
+func TestChunkBoundaries(t *testing.T) {
+	doc := strings.Replace(sample, "<html>", "<html><script></script>", 1)
+	for i := range len(doc) {
+		r := io.MultiReader(strings.NewReader(doc[:i]), strings.NewReader(doc[i:]))
+		if _, err := inspect(io.Discard, r); err != nil {
+			t.Fatalf("split at %d: %v", i, err)
+		}
+	}
+}

@@ -1,0 +1,51 @@
+name: Test
+on:
+  push:
+    branches-ignore: [main, bot/offidia]
+  pull_request:
+  workflow_call:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: |
+          bash tests/update.sh
+          sha256sum -c offidia.sha256
+          test -z "$(gofmt -l *.go)"
+          go vet ./...
+          go test ./...
+          go test -race ./...
+      - run: |
+          docker compose -f examples/compose.yaml config -q
+          docker build -f Containerfile -t offidia:first .
+          docker build -f Containerfile --build-arg VERSION=next -t offidia:next .
+          if git cat-file -e HEAD^:offidia.html 2>/dev/null && ! git diff --quiet HEAD^ HEAD -- offidia.html; then
+            git show HEAD^:offidia.html > "$RUNNER_TEMP/previous.html"
+            export PREVIOUS_HTML="$RUNNER_TEMP/previous.html"
+          fi
+          CHROME=google-chrome sh tests/container.sh offidia:first offidia:next
+      - name: Check Compose secret and fresh named volume
+        env:
+          OFFIDIA_IMAGE: offidia:first
+        working-directory: examples
+        run: |
+          set -eu
+          trap 'docker compose down -v; rm -f offidia-password' EXIT
+          umask 077
+          openssl rand -hex 32 > offidia-password
+          sudo chown 65532:65532 offidia-password
+          docker compose up -d --wait --wait-timeout 60
+          docker compose exec -T offidia /offidia health
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/offidia.html)" = 401

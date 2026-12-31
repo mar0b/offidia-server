@@ -1,0 +1,65 @@
+name: Check Offidia
+on:
+  schedule:
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+concurrency: check-offidia
+jobs:
+  update:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      BRANCH: bot/offidia
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - id: update
+        run: bash .github/scripts/update-offidia.sh
+
+      - name: Respect a previously declined version
+        if: steps.update.outputs.tag
+        id: declined
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.update.outputs.tag }}
+        run: |
+          count=$(gh pr list --base main --head "$BRANCH" --state closed \
+            --json title,mergedAt | jq --arg title "Update Offidia to $TAG" \
+            '[.[] | select(.mergedAt == null and .title == $title)] | length')
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+
+      - name: Create or refresh the shared update PR
+        id: pr
+        if: steps.declined.outputs.count == '0' && steps.update.outputs.tag
+        uses: peter-evans/create-pull-request@e5b5aa8e18f676760a46ca8f5678522165749f77 # v8.1.5
+        with:
+          branch: ${{ env.BRANCH }}
+          base: main
+          add-paths: |
+            main.go
+            offidia.html
+            offidia.sha256
+          commit-message: Update Offidia to ${{ steps.update.outputs.tag }}
+          title: Update Offidia to ${{ steps.update.outputs.tag }}
+          body: |
+            Review the [upstream release](https://github.com/cr545l/offidia/releases/tag/${{ steps.update.outputs.tag }}) and the Test run for this commit before merging.
+            The server only uses the new template for empty volumes.
+
+      - name: Start missing tests, including after an interrupted run
+        if: steps.pr.outputs.pull-request-number
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.pr.outputs.pull-request-head-sha }}
+        run: |
+          runs=$(gh run list --workflow test.yml --event workflow_dispatch \
+            --branch "$BRANCH" --commit "$SHA" --json databaseId --jq length)
+          if [[ $runs == 0 ]]; then
+            gh workflow run test.yml --ref "$BRANCH"
+          fi

@@ -1,0 +1,7 @@
+*
+!*.go
+!go.mod
+!LICENSE*
+!offidia.html
+!offidia.sha256
+!Containerfile
