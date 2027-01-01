@@ -3,6 +3,9 @@ on:
   push:
     branches: [main]
     tags: ['v*.*.*']
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
 concurrency:
   group: release-${{ github.ref }}
 permissions:
@@ -29,7 +32,12 @@ jobs:
           set -euo pipefail
           if [[ $GITHUB_REF == refs/heads/main ]]; then
             head=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
-            test "$head" = "$GITHUB_SHA" || { echo "main has advanced"; exit 1; }
+            if [[ $head != "$GITHUB_SHA" ]]; then
+              # A docs-only push does not start a replacement build.
+              git fetch --depth=1 origin "$head"
+              git diff --quiet "$GITHUB_SHA" "$head" -- . ':(exclude,glob)**/*.md' ':(exclude)docs/**' ||
+                { echo "main has advanced beyond documentation changes"; exit 1; }
+            fi
           fi
           bash .github/scripts/image-tags.sh
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0

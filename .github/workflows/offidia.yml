@@ -73,8 +73,10 @@ jobs:
     needs: update
     if: needs.update.outputs.sha
     runs-on: ubuntu-24.04
+    timeout-minutes: 25
     permissions:
       actions: write
+      checks: read
     steps:
       - name: Start missing tests, including after an interrupted run
         env:
@@ -83,8 +85,22 @@ jobs:
           BRANCH: bot/offidia
           SHA: ${{ needs.update.outputs.sha }}
         run: |
-          runs=$(gh run list --workflow test.yml --event workflow_dispatch \
-            --branch "$BRANCH" --commit "$SHA" --json databaseId --jq length)
-          if [[ $runs == 0 ]]; then
+          find_tests() {
+            gh run list --workflow test.yml --branch "$BRANCH" --commit "$SHA" \
+              --json databaseId,event,url
+          }
+          runs=$(find_tests)
+          if jq -e 'all(.event != "workflow_dispatch")' <<<"$runs" >/dev/null; then
             gh workflow run test.yml --ref "$BRANCH"
+            for attempt in {1..12}; do
+              sleep 5
+              runs=$(find_tests)
+              if jq -e 'any(.event == "workflow_dispatch")' <<<"$runs" >/dev/null; then break; fi
+            done
           fi
+          id=$(jq -er 'map(select(.event == "workflow_dispatch")) | first.databaseId' <<<"$runs")
+          jq -r '.[] | "- [\(.event)](\(.url))"' <<<"$runs" >> "$GITHUB_STEP_SUMMARY"
+          gh run watch "$id" --interval 20 --exit-status
+          runs=$(find_tests)
+          jq -e 'length == 1 and .[0].event == "workflow_dispatch"' <<<"$runs" ||
+            { echo "::error::Expected exactly one automatic Test run for $SHA"; exit 1; }

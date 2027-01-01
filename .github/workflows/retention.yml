@@ -1,0 +1,28 @@
+name: Review container retention
+on:
+  schedule:
+    - cron: '37 6 * * 1'
+  workflow_dispatch:
+permissions:
+  packages: read
+jobs:
+  report:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: List old rolling builds for manual review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          echo 'Keep the ten newest builds, all builds under 30 days old and all named versions. No automatic deletions.' >> "$GITHUB_STEP_SUMMARY"
+          gh api --paginate --slurp "/users/$GITHUB_REPOSITORY_OWNER/packages/container/offidia-server/versions?per_page=100" |
+            jq -r '
+              flatten | unique_by(.id)
+              | map(.tags = .metadata.container.tags | select(any(.tags[]; test("^build-[0-9]+$"))))
+              | sort_by(.created_at) | reverse | .[10:]
+              | map(select((.created_at | fromdateiso8601) < (now - 30*86400)
+                  and all(.tags[]; test("^build-[0-9]+$"))))
+              | if length == 0 then "No candidates."
+                else .[] | "- \(.tags | join(", ")) · \(.created_at) · \(.name) · ID \(.id)" end
+            ' >> "$GITHUB_STEP_SUMMARY"
