@@ -5,6 +5,7 @@
 
 # Local documentation and test artifacts
 /*.md
+!/README.md
 /*.test
 /coverage.out
 
