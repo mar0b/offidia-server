@@ -95,7 +95,7 @@ func TestBackupAndRollback(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := s.replace(s.path+".missing", "bad"); err == nil {
+	if err := s.replace(s.path+".missing", "bad", nil); err == nil {
 		t.Fatal("rename succeeded")
 	}
 	if !bytes.Equal(seed, read(t, s.path+".bak")) || string(read(t, s.path)) != sample {
@@ -167,5 +167,56 @@ func TestOfflineRestore(t *testing.T) {
 	}
 	if !bytes.Equal(seed, read(t, bak)) {
 		t.Fatal("restored version missing from backup")
+	}
+}
+
+func TestExternalChange(t *testing.T) {
+	for _, mode := range []string{"rename", "in-place"} {
+		t.Run(mode, func(t *testing.T) {
+			a := app(t)
+			path := a.data.path
+			tag := a.data.tag
+			dest := path
+			if mode == "rename" {
+				dest += ".restore"
+			}
+			if err := os.WriteFile(dest, []byte(sample), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if mode == "rename" {
+				if err := os.Rename(dest, path); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if w := a.request("PUT", url, string(seed), "If-Match", tag); w.Code != 409 {
+				t.Fatal(w.Code)
+			}
+			if w := a.request("GET", url, ""); w.Code != 409 || w.Header().Get("ETag") != "" {
+				t.Fatal("stale validator")
+			}
+			if string(read(t, path)) != sample {
+				t.Fatal("external change lost")
+			}
+		})
+	}
+}
+
+func TestBlockAfterBackupFailure(t *testing.T) {
+	s := fresh(t)
+	next := s.path + ".next"
+	if err := os.Mkdir(next, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.save(t.Context(), strings.NewReader(sample), s.tag); err == nil {
+		t.Fatal("backup error expected")
+	}
+	if err := os.Remove(next); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.save(t.Context(), strings.NewReader(sample), s.tag); !errors.Is(err, blocked) {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(seed, read(t, s.path)) {
+		t.Fatal("document lost")
 	}
 }

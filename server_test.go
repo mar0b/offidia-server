@@ -67,6 +67,7 @@ func TestPut(t *testing.T) {
 		body string
 		h    []string
 	}{
+		{400, sample, []string{"If-Match", tag, "Content-Range", "bytes 0-127/4096"}},
 		{428, sample, nil}, {412, sample, []string{"If-Match", "*"}}, {412, sample, []string{"If-Match", "bogus"}},
 		{412, sample, []string{"If-Match", tag, "If-Match", tag}}, {412, sample, []string{"If-None-Match", "*"}},
 		{403, sample, []string{"If-Match", tag, "Origin", "https://evil.example"}},

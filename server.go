@@ -98,21 +98,12 @@ func (a *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.put(w, r)
 		return
 	}
-	s := a.data
-	s.mu.Lock()
-	f, err := s.open()
-	tag := s.tag
-	s.mu.Unlock()
+	f, info, tag, err := a.data.snapshot()
 	if err != nil {
 		failure(w, err)
 		return
 	}
 	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		failure(w, err)
-		return
-	}
 	h.Set("ETag", tag)
 	h.Set("Last-Modified", info.ModTime().UTC().Format(http.TimeFormat))
 	h.Set("Content-Type", "text/html; charset=utf-8")
@@ -143,6 +134,10 @@ func (a *server) put(w http.ResponseWriter, r *http.Request) {
 	foreign := len(origins) == 1 && origins[0] != "https://"+r.Host && origins[0] != "http://"+r.Host
 	if len(origins) > 1 || foreign || (site != "" && site != "same-origin") {
 		w.WriteHeader(403)
+		return
+	}
+	if len(r.Header.Values("Content-Range")) != 0 {
+		w.WriteHeader(400)
 		return
 	}
 	matches := r.Header.Values("If-Match")
@@ -186,6 +181,9 @@ func (a *server) put(w http.ResponseWriter, r *http.Request) {
 func failure(w http.ResponseWriter, err error) {
 	var large *http.MaxBytesError
 	switch {
+	case errors.Is(err, changed), errors.Is(err, blocked):
+		slog.Error("storage conflict", "error", err)
+		w.WriteHeader(409)
 	case errors.Is(err, stale):
 		slog.Warn("version conflict")
 		w.WriteHeader(412)

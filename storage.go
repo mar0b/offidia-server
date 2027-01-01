@@ -8,9 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
 	"syscall"
 )
@@ -18,18 +20,26 @@ import (
 //go:embed offidia.html
 var seed []byte
 
-const document = "offidia.html"
+const (
+	document     = "offidia.html"
+	backupSuffix = ".bak"
+	uploadPrefix = ".upload-"
+)
 
 var (
 	invalid = errors.New("invalid or incomplete offidia HTML")
+	changed = errors.New("document changed outside server; inspect data and restart")
+	blocked = errors.New("storage needs inspection before further writes")
 	stale   = errors.New("version conflict")
 )
 
 type store struct {
-	dir  *os.File
-	path string
-	mu   sync.Mutex
-	tag  string
+	dir          *os.File
+	path         string
+	mu           sync.Mutex
+	tag          string
+	info         os.FileInfo
+	writeBlocked bool
 }
 
 func regular(path string) (bool, error) {
@@ -67,7 +77,7 @@ func (s *store) start() error {
 	if err != nil {
 		return err
 	}
-	backup, err := regular(s.path + ".bak")
+	backup, err := regular(s.path + backupSuffix)
 	if err != nil {
 		return err
 	}
@@ -90,7 +100,18 @@ func (s *store) start() error {
 		_, err = s.save(context.Background(), bytes.NewReader(seed), "")
 		return err
 	}
-	probe, err := os.CreateTemp(s.dir.Name(), ".upload-")
+	// An interrupted upload may contain the only recoverable copy. Never delete it.
+	entries, err := os.ReadDir(s.dir.Name())
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), uploadPrefix) {
+			slog.Warn("unfinished upload found; inspect .upload-* files while stopped")
+			break
+		}
+	}
+	probe, err := os.CreateTemp(s.dir.Name(), uploadPrefix)
 	if err != nil {
 		return err
 	}
@@ -105,12 +126,50 @@ func (s *store) start() error {
 		return err
 	}
 	defer f.Close()
+	s.info, err = f.Stat()
+	if err != nil {
+		return err
+	}
 	s.tag, err = inspect(io.Discard, f)
 	return err
 }
 
 func (s *store) open() (*os.File, error) {
 	return os.OpenFile(s.path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+}
+
+// Called with mu held. A directory lock only excludes cooperating processes.
+func (s *store) check(info os.FileInfo) error {
+	if !os.SameFile(info, s.info) || info.Size() != s.info.Size() || !info.ModTime().Equal(s.info.ModTime()) {
+		s.writeBlocked = true
+		return changed
+	}
+	return nil
+}
+
+// Open the inode and capture its validator together before streaming.
+func (s *store) snapshot() (*os.File, os.FileInfo, string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f, err := s.open()
+	if err != nil {
+		return nil, nil, "", err
+	}
+	info, err := f.Stat()
+	if err == nil {
+		err = s.check(info)
+	}
+	if err != nil {
+		f.Close()
+		return nil, nil, "", err
+	}
+	return f, info, s.tag, nil
+}
+
+func removeTemp(path string) {
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		slog.Error("temporary file cleanup failed", "error", err)
+	}
 }
 
 var envelope = regexp.MustCompile(`<script type="application/offidia[+]json" id="offidia-doc">\s{0,8}\{\s{0,8}"format"\s{0,4}:\s{0,4}"offidia/(notes|encrypted)"`)
@@ -167,18 +226,22 @@ func inspect(dst io.Writer, src io.Reader) (string, error) {
 }
 
 func (s *store) save(ctx context.Context, r io.Reader, match string) (string, error) {
-	f, err := os.CreateTemp(s.dir.Name(), ".upload-")
+	f, err := os.CreateTemp(s.dir.Name(), uploadPrefix)
 	if err != nil {
 		return "", err
 	}
-	defer os.Remove(f.Name())
+	defer removeTemp(f.Name())
 	tag, err := inspect(f, r)
 	if err == nil {
 		err = f.Sync()
 	}
+	info, statErr := f.Stat()
 	closeErr := f.Close()
 	if err != nil {
 		return "", err
+	}
+	if statErr != nil {
+		return "", statErr
 	}
 	if closeErr != nil {
 		return "", closeErr
@@ -187,6 +250,18 @@ func (s *store) save(ctx context.Context, r io.Reader, match string) (string, er
 	defer s.mu.Unlock()
 	if err = ctx.Err(); err != nil {
 		return "", err
+	}
+	if s.writeBlocked {
+		return "", blocked
+	}
+	if match != "" {
+		current, err := os.Lstat(s.path)
+		if err != nil {
+			return "", err
+		}
+		if err = s.check(current); err != nil {
+			return "", err
+		}
 	}
 	if match != s.tag {
 		return "", stale
@@ -199,15 +274,21 @@ func (s *store) save(ctx context.Context, r io.Reader, match string) (string, er
 		if err = os.Link(f.Name(), s.path); err != nil {
 			return "", err
 		}
-	} else if err = s.replace(f.Name(), tag); err != nil {
+	} else if err = s.replace(f.Name(), tag, info); err != nil {
+		s.writeBlocked = true
 		return "", err
 	}
-	s.tag = tag // Rename is visible even if the durability barrier fails.
-	return tag, s.dir.Sync()
+	// The new inode is visible even when the final durability barrier fails.
+	s.tag, s.info = tag, info
+	if err = s.dir.Sync(); err != nil {
+		s.writeBlocked = true
+		return "", err
+	}
+	return tag, nil
 }
 
-func (s *store) replace(upload, tag string) error {
-	bak, next, old := s.path+".bak", s.path+".next", s.path+".previous"
+func (s *store) replace(upload, tag string, info os.FileInfo) error {
+	bak, next, old := s.path+backupSuffix, s.path+".next", s.path+".previous"
 	exists, err := regular(bak)
 	if err != nil {
 		return err
@@ -215,7 +296,7 @@ func (s *store) replace(upload, tag string) error {
 	if err = os.Link(s.path, next); err != nil {
 		return err
 	}
-	defer os.Remove(next)
+	defer removeTemp(next)
 	if exists {
 		if err = os.Link(bak, old); err != nil {
 			return err
@@ -223,10 +304,11 @@ func (s *store) replace(upload, tag string) error {
 	}
 	if err = os.Rename(next, bak); err != nil {
 		if exists {
-			os.Remove(old)
+			removeTemp(old)
 		}
 		return err
 	}
+	// Make the backup durable before the atomic replacement of the main file.
 	if err = s.dir.Sync(); err == nil {
 		err = os.Rename(upload, s.path)
 	}
@@ -242,7 +324,7 @@ func (s *store) replace(upload, tag string) error {
 	if exists {
 		if err = os.Remove(old); err != nil {
 			// The new document is already live. Keep the recovery link on error.
-			s.tag = tag
+			s.tag, s.info = tag, info
 			err = errors.Join(err, s.dir.Sync())
 			return fmt.Errorf("committed but backup cleanup failed: %w", err)
 		}
