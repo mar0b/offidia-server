@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 
 type config struct {
 	anonymous      bool
+	allowedHosts   map[string]bool
 	user, password [32]byte
 	limit          int64
 }
@@ -21,6 +23,24 @@ func env(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+// Accept ASCII DNS labels only. No DNS lookups, suffix matching or wildcards.
+func validHostname(name string) bool {
+	if len(name) > 253 {
+		return false
+	}
+	for label := range strings.SplitSeq(name, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, c := range label {
+			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-') {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func configure() (config, error) {
@@ -34,6 +54,16 @@ func configure() (config, error) {
 	switch env("AUTH", "basic") {
 	case "none":
 		c.anonymous = true
+		if list := strings.TrimSpace(env("ALLOWED_HOSTS", "")); list != "" {
+			c.allowedHosts = make(map[string]bool)
+			for i, entry := range strings.Split(list, ",") {
+				name := strings.TrimSpace(entry)
+				if !validHostname(name) {
+					return c, fmt.Errorf("OFFIDIA_ALLOWED_HOSTS entry %d must be an ASCII hostname without a port, path or wildcard", i+1)
+				}
+				c.allowedHosts[strings.ToLower(name)] = true
+			}
+		}
 		return c, nil
 	case "basic":
 	default:

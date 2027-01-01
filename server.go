@@ -8,20 +8,37 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 )
 
 type server struct {
 	config
-	data    *store
-	uploads chan struct{}
+	data        *store
+	uploads     chan struct{}
+	hostWarning sync.Once
 }
 
-func localHost(host string) bool {
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
+func (c config) allowedHost(host string) bool {
+	// Only strip a validated port here. PUT still compares the original authority.
+	if strings.Contains(host, ":") && net.ParseIP(host) == nil {
+		if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+			return net.ParseIP(host[1:len(host)-1]) != nil
+		}
+		name, port, err := net.SplitHostPort(host)
+		if err != nil || (strings.HasPrefix(host, "[") && !strings.Contains(name, ":")) {
+			return false
+		}
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || n == 0 {
+			return false
+		}
+		host = name
 	}
-	return host == "localhost" || net.ParseIP(strings.Trim(host, "[]")) != nil
+	if net.ParseIP(host) != nil {
+		return true
+	}
+	return validHostname(host) && (strings.EqualFold(host, "localhost") || c.allowedHosts[strings.ToLower(host)])
 }
 
 func (a *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -53,7 +70,10 @@ func (a *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(200)
 		return
 	}
-	if a.anonymous && !localHost(r.Host) {
+	if a.anonymous && !a.allowedHost(r.Host) {
+		a.hostWarning.Do(func() {
+			slog.Warn("anonymous request rejected: check Host and OFFIDIA_ALLOWED_HOSTS; further host warnings suppressed")
+		})
 		w.WriteHeader(403)
 		return
 	}

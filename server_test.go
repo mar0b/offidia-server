@@ -13,7 +13,7 @@ import (
 )
 
 func app(t *testing.T) *server {
-	return &server{config{anonymous: true, limit: 128 << 20}, fresh(t), make(chan struct{}, 2)}
+	return &server{config: config{anonymous: true, limit: 128 << 20}, data: fresh(t), uploads: make(chan struct{}, 2)}
 }
 
 func (a *server) request(method, path, body string, headers ...string) *httptest.ResponseRecorder {
@@ -135,6 +135,7 @@ func TestConcurrent(t *testing.T) {
 
 func TestAuth(t *testing.T) {
 	t.Setenv("OFFIDIA_AUTH", "basic")
+	t.Setenv("OFFIDIA_ALLOWED_HOSTS", "offidia.lan")
 	t.Setenv("OFFIDIA_USERNAME", "test")
 	t.Setenv("OFFIDIA_MAX_SIZE", "128MiB")
 	p := t.TempDir() + "/secret"
@@ -195,4 +196,90 @@ func TestEmbeddedRelease(t *testing.T) {
 	if fmt.Sprintf("%x  offidia.html\n", sha256.Sum256(seed)) != string(read(t, "offidia.sha256")) {
 		t.Fatal("embedded release checksum")
 	}
+}
+
+func TestAnonymousHosts(t *testing.T) {
+	t.Setenv("OFFIDIA_AUTH", "none")
+	t.Setenv("OFFIDIA_MAX_SIZE", "128MiB")
+	for _, list := range []string{"", "offidia.lan", " Offidia.LAN , notes.home.arpa , OFFIDIA.lan "} {
+		t.Setenv("OFFIDIA_ALLOWED_HOSTS", list)
+		c, err := configure()
+		if err != nil {
+			t.Fatal(err)
+		}
+		multiple := strings.Contains(list, ",")
+		if multiple && len(c.allowedHosts) != 2 {
+			t.Fatal("duplicate host")
+		}
+		for host, want := range map[string]bool{
+			"localhost": true, "LOCALHOST:8080": true, "127.0.0.1": true, "192.168.1.10:8080": true,
+			"::1": true, "[::1]": true, "[::1]:8080": true, "[2001:db8::1]:443": true,
+			"offidia.lan": list != "", "OFFIDIA.LAN": list != "", "offidia.lan:443": list != "", "offidia.lan:8443": list != "",
+			"notes.home.arpa": multiple, "": false, "test.offidia.lan": false, "offidia.lan.example.com": false,
+			"other.lan": false, "offidia.lan:": false, "offidia.lan:0": false, "offidia.lan:65536": false,
+			"offidia.lan:https": false, "offidia.lan:443:80": false, "[offidia.lan]:443": false,
+			"user@offidia.lan": false, "[::1]:bad": false, "[127.0.0.1]": false,
+		} {
+			if c.allowedHost(host) != want {
+				t.Errorf("list %q host %q: want allowed=%t", list, host, want)
+			}
+		}
+	}
+	for _, bad := range []string{"*", "*.lan", "offidia.lan:443", "https://offidia.lan", "offidia.lan/path", "user@host", "a..b", "a, ,b", "a,", "-test", "a-", "a b", "a_b", "host.", "[::1]", "büro.lan", strings.Repeat("a", 64), strings.Repeat("abc.", 63) + "xx"} {
+		t.Setenv("OFFIDIA_ALLOWED_HOSTS", bad)
+		if _, err := configure(); err == nil || !strings.Contains(err.Error(), "OFFIDIA_ALLOWED_HOSTS") {
+			t.Errorf("invalid host %q: %v", bad, err)
+		}
+	}
+}
+
+func TestAnonymousProxy(t *testing.T) {
+	t.Setenv("OFFIDIA_AUTH", "none")
+	t.Setenv("OFFIDIA_MAX_SIZE", "128MiB")
+	t.Setenv("OFFIDIA_ALLOWED_HOSTS", "offidia.lan,notes.home.arpa")
+	c, err := configure()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := app(t)
+	a.config = c
+	send := func(method, path, host, origin, site, tag string, want int) http.Header {
+		t.Helper()
+		r := httptest.NewRequest(method, path, strings.NewReader(sample))
+		r.Host = host
+		r.Header.Set("X-Forwarded-Host", "offidia.lan")
+		r.Header.Set("Forwarded", "host=offidia.lan;proto=https")
+		r.Header.Set("Origin", origin)
+		r.Header.Set("Sec-Fetch-Site", site)
+		if tag != "" {
+			r.Header.Set("If-Match", tag)
+		}
+		w := httptest.NewRecorder()
+		a.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s %s host=%q origin=%q site=%q: got %d want %d", method, path, host, origin, site, w.Code, want)
+		}
+		return w.Header()
+	}
+	const host, origin, site = "offidia.lan", "https://offidia.lan", "same-origin"
+	send("GET", "/healthz", "other.lan", origin, site, "", 200)
+	send("GET", "/", host, origin, site, "", 302)
+	for _, method := range []string{"GET", "HEAD", "OPTIONS", "PUT"} {
+		send(method, url, "other.lan", origin, site, "", 403)
+	}
+	tag := send("GET", url, host, origin, site, "", 200).Get("ETag")
+	if tag == "" || send("HEAD", url, host, origin, site, "", 200).Get("ETag") != tag {
+		t.Fatal("missing or inconsistent ETag")
+	}
+	if send("OPTIONS", url, host, origin, site, "", 204).Get("DAV") == "" {
+		t.Fatal("DAV detection failed")
+	}
+	send("PUT", url, host, "https://other.lan", site, tag, 403)
+	send("PUT", url, host, "https://notes.home.arpa", site, tag, 403)
+	send("PUT", url, host, origin, "same-site", tag, 403)
+	send("PUT", url, host, origin+":8443", site, tag, 403)
+	send("PUT", url, host+":8443", origin, site, tag, 403)
+	next := send("PUT", url, host, origin, site, tag, 204).Get("ETag")
+	send("PUT", url, host, origin, site, tag, 412)
+	send("PUT", url, host+":8443", origin+":8443", site, next, 204)
 }

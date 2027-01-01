@@ -51,7 +51,7 @@ func run() error {
 		return err
 	}
 	if c.anonymous {
-		slog.Warn("authentication disabled; anyone with access can replace executable HTML")
+		slog.Warn("authentication disabled; anyone with access can replace executable HTML", "allowed_hosts", len(c.allowedHosts))
 	}
 	data, err := initialize("/data")
 	if err != nil {
@@ -59,7 +59,7 @@ func run() error {
 	}
 	defer data.dir.Close()
 	slog.Info("notebook ready", "version", version, "offidia", upstream, "listen", "0.0.0.0:8080")
-	srv := http.Server{Addr: "0.0.0.0:8080", Handler: &server{c, data, make(chan struct{}, 2)}, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 5 * time.Minute, WriteTimeout: 6 * time.Minute, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
+	srv := http.Server{Addr: "0.0.0.0:8080", Handler: &server{config: c, data: data, uploads: make(chan struct{}, 2)}, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 5 * time.Minute, WriteTimeout: 6 * time.Minute, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	done := make(chan error, 1)

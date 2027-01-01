@@ -5,6 +5,11 @@ services:
       - "127.0.0.1:8080:8080"
     volumes:
       - notebook:/data
+    # For anonymous access on a trusted network, remove both secrets
+    # sections and enable the following settings.
+    # environment:
+    #   OFFIDIA_AUTH: none
+    #   OFFIDIA_ALLOWED_HOSTS: offidia.lan
     secrets:
       - offidia-password
     read_only: true
