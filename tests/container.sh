@@ -1,10 +1,17 @@
 #!/bin/sh
 set -eu
 engine=${ENGINE:-docker}
+scratch=$(mktemp -d)
 volume=$("$engine" volume create)
 name=offidia-test-$$
 url=http://127.0.0.1:18087/offidia.html
 cleanup() {
+  status=$?
+  if [ "$status" -ne 0 ]; then
+    "$engine" logs --tail 50 "$name" >&2 || true
+  fi
+  rm -f "$scratch/document"
+  rmdir "$scratch"
   "$engine" rm -f "$name" >/dev/null 2>&1 || true
   "$engine" volume rm "$volume" >/dev/null
 }
@@ -14,7 +21,6 @@ ready() {
     if "$engine" exec "$name" /offidia health 2>/dev/null; then return; fi
     sleep 1
   done
-  "$engine" logs "$name"
   exit 1
 }
 start() {
@@ -23,7 +29,10 @@ start() {
     -e OFFIDIA_AUTH=none -v "$volume:/data:Z" "$1"
   ready
 }
-digest() { curl -fsS "$url" | sha256sum | cut -d' ' -f1; }
+digest() {
+  curl -fsS --max-time 15 "$url" -o "$scratch/document" || return 1
+  sha256sum "$scratch/document" | cut -d' ' -f1
+}
 start "$1"
 test "$(digest)" = "$(cut -d' ' -f2 offidia.lock)"
 timeout 75 node tests/browser.mjs
@@ -31,8 +40,10 @@ saved=$(digest)
 test "$saved" != "$(cut -d' ' -f2 offidia.lock)"
 "$engine" restart "$name"
 ready
-test "$(digest)" = "$saved"
+actual=$(digest)
+test "$actual" = "$saved"
 "$engine" stop "$name"
 "$engine" rm "$name"
 start "$2"
-test "$(digest)" = "$saved"
+actual=$(digest)
+test "$actual" = "$saved"

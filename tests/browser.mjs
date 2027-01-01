@@ -30,6 +30,19 @@ async function send(method,params={},sessionId){
   if(msg.error) throw Error(msg.error.message)
   return msg.result
 }
+async function waitFor(label, check){
+  const end=Date.now()+15000
+  while(Date.now()<end){
+    try{
+      if(await check()) return
+    }catch(error){
+      // A navigation can invalidate the JavaScript context between two checks.
+      if(!/Execution context was destroyed|Cannot find context/.test(error.message)) throw error
+    }
+    await delay(150)
+  }
+  throw Error('Timed out waiting for '+label)
+}
 async function tab(){
   const {browserContextId}=await send('Target.createBrowserContext')
   const {targetId}=await send('Target.createTarget',{url,browserContextId})
@@ -51,11 +64,8 @@ async function tab(){
     await send('Debugger.disable',{},sessionId)
     await call
   }
-  for(let i=0;i<100;i++){
-    await delay(150)
-    if(await run('window.offidia?.status().dav'))return run
-  }
-  throw Error('DAV connection failed')
+  await waitFor('DAV connection',()=>run('window.offidia?.status().dav'))
+  return run
 }
 try{
   const candidate=readFileSync('.cache/offidia.html','utf8')
@@ -72,18 +82,14 @@ try{
   const mark='browser-'+Date.now()
   await a('offidia.setMode("edit")')
   await a(`(()=>{const d=offidia.doc();d.pages.find(p=>p.id===d.home).blocks.unshift({id:"test",type:"p",html:"${mark}"});return offidia.loadDoc(d)})()`)
-  for(let i=0;i<60;i++){
-    await delay(250)
-    if((await (await fetch(url)).text()).includes(mark))break
-  }
-  assert.ok((await (await fetch(url)).text()).includes(mark),'autosave failed')
+  await waitFor('autosave',async ()=>(await (await fetch(url)).text()).includes(mark))
   assert.equal(await b('fetch(location.href,{method:"PUT",headers:{"If-Match":original.tag},body:original.html}).then(r=>r.status)'),412)
   assert.ok((await (await fetch(url)).text()).includes(mark))
   console.log('Browser autosave and stale second session passed')
-  await a.flow('setTimeout(()=>encSetFlow(),0)')
-  await delay(500)
+  await a.flow('setTimeout(()=>encSetFlow(()=>window.encryptionReady=true),0)')
+  await waitFor('passphrase dialog',()=>a("document.querySelectorAll('.enc-modal .enc-in').length===2"))
   await a(`document.querySelectorAll('.enc-modal .enc-in').forEach(e=>e.value='temporary test phrase');document.querySelector('.enc-modal button[type=submit]').click()`)
-  await delay(2000)
+  await waitFor('encryption',()=>a('window.encryptionReady'))
   await a('offidia.flush().then(()=>true)')
   const encrypted=await fetch(url)
   const html=await encrypted.text()
@@ -91,13 +97,12 @@ try{
   console.log('Encrypted autosave passed')
   await a(`window.candidate=${JSON.stringify(candidate)};true`)
   await a.flow('setTimeout(()=>updInstall(window.candidate,updCheckHtml(window.candidate)),0)')
-  await delay(3500)
+  await waitFor('updated editor lock screen',()=>a("!!document.querySelector('.enc-lock-card .enc-in')"))
   const updated=await fetch(url)
   assert.notEqual(updated.headers.get('etag'),encrypted.headers.get('etag'))
   assert.ok(!(await updated.text()).includes(mark))
   await a(`const field=document.querySelector('.enc-in');field.value='temporary test phrase';field.form.requestSubmit()`)
-  await delay(2000)
-  assert.ok(await a(`offidia.docText().includes('${mark}')`))
+  await waitFor('unlocked note',()=>a(`window.offidia?.status().dav && offidia.docText().includes('${mark}')`))
   assert.equal(await a('offidia.version'),version(candidate))
   console.log(`Update ${version(previous)} -> ${version(candidate)}, reload and unlock passed`)
 }finally{
