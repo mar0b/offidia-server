@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -129,7 +130,7 @@ func TestChunkBoundaries(t *testing.T) {
 	doc := strings.Replace(sample, "<html>", "<html><script></script>", 1)
 	for i := range len(doc) {
 		r := io.MultiReader(strings.NewReader(doc[:i]), strings.NewReader(doc[i:]))
-		if _, err := inspect(io.Discard, r); err != nil {
+		if _, err := inspect(nil, r); err != nil {
 			t.Fatalf("split at %d: %v", i, err)
 		}
 	}
@@ -202,6 +203,10 @@ func TestExternalChange(t *testing.T) {
 }
 
 func TestBlockAfterBackupFailure(t *testing.T) {
+	var logs bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
 	s := fresh(t)
 	next := s.path + ".next"
 	if err := os.Mkdir(next, 0700); err != nil {
@@ -218,5 +223,52 @@ func TestBlockAfterBackupFailure(t *testing.T) {
 	}
 	if !bytes.Equal(seed, read(t, s.path)) {
 		t.Fatal("document lost")
+	}
+	if strings.Count(logs.String(), "writes disabled until restart") != 1 {
+		t.Fatal(logs.String())
+	}
+}
+
+func TestInvalidJSONPreservesNotebook(t *testing.T) {
+	a := app(t)
+	if w := a.request("PUT", url, sample, "If-Match", a.data.tag); w.Code != 204 {
+		t.Fatal(w.Code)
+	}
+	tag := a.data.tag
+	for _, format := range []string{"notes", "encrypted"} {
+		for _, suffix := range []string{`,"pages":[}`, `,"data":"\q"}`, `} {}`, ",\"text\":\"\xff\"}"} {
+			doc := strings.Replace(sample, `notes"}`, format+`"`+suffix, 1)
+			if w := a.request("PUT", url, doc, "If-Match", tag); w.Code != 422 {
+				t.Fatalf("%q: %d", doc, w.Code)
+			}
+		}
+	}
+	if a.data.tag != tag || string(read(t, a.data.path)) != sample || !bytes.Equal(read(t, a.data.path+".bak"), seed) {
+		t.Fatal("rejected upload changed stored state")
+	}
+	if files, err := os.ReadDir(a.data.dir.Name()); err != nil || len(files) != 2 {
+		t.Fatal("unexpected files", files, err)
+	}
+}
+
+func TestUploadBoundaries(t *testing.T) {
+	f, err := os.CreateTemp(t.TempDir(), "upload")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	doc := strings.Replace(sample, "<html>", "<html>"+strings.Repeat(" ", 32760), 1)
+	doc = strings.Replace(doc, `notes"}`, `notes","text":"`+strings.Repeat("x", 70000)+`"}`, 1)
+	for _, marker := range []string{docMarker, "</script>"} {
+		for i := range len(marker) {
+			if _, err := f.Seek(0, 0); err != nil {
+				t.Fatal(err)
+			}
+			split := strings.Index(doc, marker) + i
+			r := io.MultiReader(strings.NewReader(doc[:split]), strings.NewReader(doc[split:]))
+			if _, err := inspect(f, r); err != nil {
+				t.Fatalf("split at %d: %v", split, err)
+			}
+		}
 	}
 }

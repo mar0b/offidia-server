@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"unicode/utf8"
 )
 
 //go:embed .cache/offidia.html
@@ -130,7 +132,7 @@ func (s *store) start() error {
 	if err != nil {
 		return err
 	}
-	s.tag, err = inspect(io.Discard, f)
+	s.tag, err = inspect(nil, f)
 	return err
 }
 
@@ -138,11 +140,19 @@ func (s *store) open() (*os.File, error) {
 	return os.OpenFile(s.path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 }
 
+// Called with mu held. Reads may still work while writes are disabled.
+func (s *store) blockWrites(err error) error {
+	if !s.writeBlocked {
+		s.writeBlocked = true
+		slog.Error("writes disabled until restart; inspect /data before restarting", "error", err)
+	}
+	return err
+}
+
 // Called with mu held. A directory lock only excludes cooperating processes.
 func (s *store) check(info os.FileInfo) error {
 	if !os.SameFile(info, s.info) || info.Size() != s.info.Size() || !info.ModTime().Equal(s.info.ModTime()) {
-		s.writeBlocked = true
-		return changed
+		return s.blockWrites(changed)
 	}
 	return nil
 }
@@ -172,17 +182,44 @@ func removeTemp(path string) {
 	}
 }
 
-var envelope = regexp.MustCompile(`<script type="application/offidia[+]json" id="offidia-doc">\s{0,8}\{\s{0,8}"format"\s{0,4}:\s{0,4}"offidia/(notes|encrypted)"`)
+const docMarker = `<script type="application/offidia+json" id="offidia-doc">`
+
+var envelope = regexp.MustCompile(regexp.QuoteMeta(docMarker) + `\s{0,8}\{\s{0,8}"format"\s{0,4}:\s{0,4}"offidia/(notes|encrypted)"`)
+
+// Only map private uploads, never a live notebook that an operator might truncate.
+// File-backed pages are reclaimable. No second copy of large strings on the Go heap.
+func validateJSON(f *os.File, start, end int64) error {
+	page := int64(os.Getpagesize())
+	offset := start - start%page
+	size := end - offset
+	if int64(int(size)) != size {
+		return invalid
+	}
+	data, err := syscall.Mmap(int(f.Fd()), offset, int(size), syscall.PROT_READ, syscall.MAP_PRIVATE)
+	if err != nil {
+		return err
+	}
+	defer syscall.Munmap(data)
+	payload := data[start-offset:]
+	if !utf8.Valid(payload) || !json.Valid(payload) {
+		return invalid
+	}
+	return nil
+}
 
 // Keep enough overlap for a marker split across two reads. Payloads, including
 // encrypted documents and base64 assets, are opaque and can have very long lines.
-func inspect(dst io.Writer, src io.Reader) (string, error) {
+func inspect(upload *os.File, src io.Reader) (string, error) {
 	h := sha256.New()
-	w := io.MultiWriter(dst, h)
+	var w io.Writer = h
+	// Keep existing notebooks readable even if a newer validator rejects them.
+	if upload != nil {
+		w = io.MultiWriter(upload, h)
+	}
 	buf := make([]byte, 32768+256)
 	found, closed := false, false
 	keep := 0
-	var total int64
+	var total, start int64
 	for {
 		n, err := src.Read(buf[keep:])
 		if n > 0 {
@@ -197,6 +234,7 @@ func inspect(dst io.Writer, src io.Reader) (string, error) {
 			if !found {
 				if loc := envelope.FindIndex(block); loc != nil {
 					found = true
+					start = total - int64(len(block)) + int64(loc[0]+len(docMarker))
 					block = block[loc[1]:]
 				}
 			}
@@ -204,6 +242,12 @@ func inspect(dst io.Writer, src io.Reader) (string, error) {
 				if i := bytes.Index(block, []byte("</script>")); i >= 0 {
 					if !bytes.HasSuffix(bytes.TrimSpace(block[:i]), []byte("}")) {
 						return "", invalid
+					}
+					if upload != nil {
+						end := total - int64(len(block)-i)
+						if err := validateJSON(upload, start, end); err != nil {
+							return "", err
+						}
 					}
 					closed = true
 				}
@@ -275,14 +319,12 @@ func (s *store) save(ctx context.Context, r io.Reader, match string) (string, er
 			return "", err
 		}
 	} else if err = s.replace(f.Name(), tag, info); err != nil {
-		s.writeBlocked = true
-		return "", err
+		return "", s.blockWrites(err)
 	}
 	// The new inode is visible even when the final durability barrier fails.
 	s.tag, s.info = tag, info
 	if err = s.dir.Sync(); err != nil {
-		s.writeBlocked = true
-		return "", err
+		return "", s.blockWrites(err)
 	}
 	return tag, nil
 }

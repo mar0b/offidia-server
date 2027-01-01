@@ -96,6 +96,15 @@ Allow `GET`, `HEAD`, `OPTIONS` and `PUT`.
 Each changed save replaces the previous copy. Keep independent backups and stop the
 server before replacing files by hand. Avoid `docker compose down -v` as it deletes the volume.
 
+> [!NOTE]
+> When you turn on encryption, the previous save in `offidia.html.bak` may still contain
+> plaintext. Reopen and unlock the notebook, make a small edit and check that it saves.
+> Older backups and snapshots may still contain unencrypted notes.
+
+If the logs say `writes disabled until restart`, stop the server and copy the entire
+data directory before investigating. Check the disk and notebook files before restarting.
+The health check only confirms that the server responds.
+
 If two tabs edit the same notebook, the server rejects an outdated save.
 Copy your unsaved changes before reloading that tab.
 
@@ -114,6 +123,21 @@ docker compose up -d --wait
 
 Back up your notebook, then use offidia’s built-in updater while connected.
 A new container image only supplies the editor for new notebooks.
+
+<details>
+<summary><strong>Build from source on Linux</strong></summary>
+
+Run these commands from the repository root after cloning or updating the checkout.
+The fetch script checks the cached editor against `offidia.lock` and downloads the
+pinned release if needed. It leaves your notebook untouched.
+
+```sh
+bash scripts/fetch-offidia.sh &&
+  go test ./... &&
+  go build -o offidia-server .
+```
+
+</details>
 
 ---
 
