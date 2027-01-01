@@ -1,5 +1,6 @@
 *
 !*.go
+*_test.go
 !go.mod
 !LICENSE*
 !offidia.html

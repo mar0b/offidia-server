@@ -2,3 +2,8 @@
 /offidia
 /examples/offidia-password
 /data/
+
+# Local documentation and test artifacts
+/*.md
+/*.test
+/coverage.out

@@ -11,7 +11,7 @@ Volume=%h/.local/share/offidia:/data:Z
 # On a trusted network only, replace the username and Secret lines with
 # Environment=OFFIDIA_AUTH=none
 # Environment=OFFIDIA_ALLOWED_HOSTS=offidia.lan
-Environment=OFFIDIA_USERNAME=maro
+Environment=OFFIDIA_USERNAME=admin
 Secret=offidia-password,uid=65532,mode=0400
 ReadOnly=true
 ReadOnlyTmpfs=false
