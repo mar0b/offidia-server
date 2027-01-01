@@ -5,10 +5,12 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 type config struct {
@@ -73,9 +75,23 @@ func configure() (config, error) {
 	if user == "" || strings.ContainsAny(user, ":\r\n") {
 		return c, errors.New("invalid OFFIDIA_USERNAME")
 	}
-	b, err := os.ReadFile(env("PASSWORD_FILE", "/run/secrets/offidia-password"))
+	// Nonblocking open prevents startup hanging on a misconfigured FIFO.
+	file, err := os.OpenFile(env("PASSWORD_FILE", "/run/secrets/offidia-password"), os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return c, errors.New("cannot open OFFIDIA_PASSWORD_FILE; check the secret mount and permissions")
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return c, errors.New("OFFIDIA_PASSWORD_FILE must point to a regular file")
+	}
+	const maxSecret = 4096
+	b, err := io.ReadAll(io.LimitReader(file, maxSecret+1))
+	if err != nil || len(b) > maxSecret {
+		return c, errors.New("OFFIDIA_PASSWORD_FILE must be readable and at most 4096 bytes")
+	}
 	pass := strings.TrimSuffix(strings.TrimSuffix(string(b), "\n"), "\r")
-	if err != nil || strings.TrimSpace(pass) == "" || strings.ContainsAny(pass, "\r\n") {
+	if strings.TrimSpace(pass) == "" || strings.ContainsAny(pass, "\r\n") {
 		return c, errors.New("OFFIDIA_PASSWORD_FILE must contain a readable, nonempty single-line secret")
 	}
 	c.user = sha256.Sum256([]byte(user))

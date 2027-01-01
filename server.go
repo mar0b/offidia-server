@@ -6,10 +6,12 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 )
 
 type server struct {
@@ -17,6 +19,8 @@ type server struct {
 	data        *store
 	uploads     chan struct{}
 	hostWarning sync.Once
+	authMu      sync.Mutex
+	nextAuthLog time.Time
 }
 
 func (c config) allowedHost(host string) bool {
@@ -41,6 +45,56 @@ func (c config) allowedHost(host string) bool {
 	return validHostname(host) && (strings.EqualFold(host, "localhost") || c.allowedHosts[strings.ToLower(host)])
 }
 
+func (a *server) logAuthFailure() {
+	a.authMu.Lock()
+	defer a.authMu.Unlock()
+	if now := time.Now(); !now.Before(a.nextAuthLog) {
+		slog.Warn("authentication failed; further failures suppressed for one minute")
+		a.nextAuthLog = now.Add(time.Minute)
+	}
+}
+
+// Our strong tags contain only hexadecimal digits. Weak matching is for If-None-Match.
+func containsTag(lines []string, tag string, weak bool) bool {
+	for _, line := range lines {
+		for value := range strings.SplitSeq(line, ",") {
+			value = strings.TrimSpace(value)
+			if weak {
+				value = strings.TrimPrefix(value, "W/")
+			}
+			if value == "*" || value == tag {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// The proxy preserves the public authority. Only the scheme's default port
+// can be omitted. Never consult Forwarded or the configured host list here.
+func sameOrigin(origin, host string) bool {
+	scheme, authority, ok := strings.Cut(origin, "://")
+	if !ok || authority == "" || strings.ContainsAny(authority, "/?#@") {
+		return false
+	}
+	var port string
+	switch scheme {
+	case "https":
+		port = ":443"
+	case "http":
+		port = ":80"
+	default:
+		return false
+	}
+	normalize := func(value string) string {
+		if _, p, err := net.SplitHostPort(value); err == nil && ":"+p == port {
+			return strings.TrimSuffix(value, port)
+		}
+		return value
+	}
+	return strings.EqualFold(normalize(authority), normalize(host))
+}
+
 func (a *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("Cache-Control", "no-store")
@@ -61,7 +115,7 @@ func (a *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(404)
 		return
 	}
-	if !strings.Contains(", "+allow+", ", ", "+r.Method+", ") {
+	if !slices.Contains(strings.Split(allow, ", "), r.Method) {
 		h.Set("Allow", allow)
 		w.WriteHeader(405)
 		return
@@ -84,7 +138,7 @@ func (a *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !a.authorized(r) {
-		slog.Warn("authentication failed")
+		a.logAuthFailure()
 		h.Set("WWW-Authenticate", `Basic realm="offidia", charset="UTF-8"`)
 		w.WriteHeader(401)
 		return
@@ -107,18 +161,13 @@ func (a *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("ETag", tag)
 	h.Set("Last-Modified", info.ModTime().UTC().Format(http.TimeFormat))
 	h.Set("Content-Type", "text/html; charset=utf-8")
-	if m := r.Header.Get("If-Match"); m != "" && m != "*" && m != tag {
+	if matches := r.Header.Values("If-Match"); len(matches) > 0 && !containsTag(matches, tag, false) {
 		w.WriteHeader(412)
 		return
 	}
-	for _, line := range r.Header.Values("If-None-Match") {
-		for _, v := range strings.Split(line, ",") {
-			v = strings.TrimSpace(v)
-			if v == "*" || strings.TrimPrefix(v, "W/") == tag {
-				w.WriteHeader(304)
-				return
-			}
-		}
+	if containsTag(r.Header.Values("If-None-Match"), tag, true) {
+		w.WriteHeader(304)
+		return
 	}
 	h.Set("Content-Length", strconv.FormatInt(info.Size(), 10))
 	if r.Method == "GET" {
@@ -131,7 +180,7 @@ func (a *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (a *server) put(w http.ResponseWriter, r *http.Request) {
 	origins := r.Header.Values("Origin")
 	site := r.Header.Get("Sec-Fetch-Site")
-	foreign := len(origins) == 1 && origins[0] != "https://"+r.Host && origins[0] != "http://"+r.Host
+	foreign := len(origins) == 1 && !sameOrigin(origins[0], r.Host)
 	if len(origins) > 1 || foreign || (site != "" && site != "same-origin") {
 		w.WriteHeader(403)
 		return
@@ -141,7 +190,11 @@ func (a *server) put(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	matches := r.Header.Values("If-Match")
-	if len(r.Header.Values("If-None-Match")) > 0 {
+	// Reject stale clients before streaming. save checks again at commit.
+	a.data.mu.Lock()
+	current := a.data.tag
+	a.data.mu.Unlock()
+	if containsTag(r.Header.Values("If-None-Match"), current, true) {
 		w.WriteHeader(412)
 		return
 	}
@@ -149,10 +202,6 @@ func (a *server) put(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(428)
 		return
 	}
-	// Reject stale clients before streaming. save checks again at commit.
-	a.data.mu.Lock()
-	current := a.data.tag
-	a.data.mu.Unlock()
 	if len(matches) != 1 || matches[0] != current {
 		failure(w, stale)
 		return

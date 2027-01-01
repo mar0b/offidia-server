@@ -311,3 +311,63 @@ func TestMobileSync(t *testing.T) {
 		t.Fatal("mobile refresh lost content")
 	}
 }
+
+func TestValidators(t *testing.T) {
+	a := app(t)
+	tag := a.data.tag
+	for _, tc := range []struct {
+		method, header, value string
+		status                int
+	}{
+		{"GET", "If-Match", `"other", ` + tag, 200},
+		{"HEAD", "If-Match", "W/" + tag, 412},
+		{"HEAD", "If-None-Match", `"other", W/` + tag, 304},
+		{"PUT", "If-Match", tag + `, "other"`, 412},
+	} {
+		t.Run(tc.method+" "+tc.header+" "+tc.value, func(t *testing.T) {
+			if w := a.request(tc.method, url, sample, tc.header, tc.value); w.Code != tc.status {
+				t.Fatal(w.Code)
+			}
+		})
+	}
+	if w := a.request("PUT", url, sample, "If-Match", tag, "If-None-Match", "W/"+tag); w.Code != 412 {
+		t.Fatal(w.Code)
+	}
+	if w := a.request("PUT", url, sample, "If-Match", tag, "If-None-Match", `"other"`); w.Code != 204 {
+		t.Fatal(w.Code)
+	}
+}
+
+func TestOriginAuthorities(t *testing.T) {
+	for _, tc := range []struct {
+		origin, host string
+		want         bool
+	}{
+		{"https://Example.org", "example.org:443", true},
+		{"http://example.org:80", "example.org", true},
+		{"https://[::1]:443", "[::1]", true},
+		{"https://example.org", "example.org:80", false},
+		{"https://example.org:8080", "example.org", false},
+		{"https://example.org/", "example.org", false},
+		{"https://user@example.org", "example.org", false},
+		{"null", "example.org", false},
+	} {
+		if sameOrigin(tc.origin, tc.host) != tc.want {
+			t.Errorf("%s vs %s", tc.origin, tc.host)
+		}
+	}
+}
+
+func TestSecretLimits(t *testing.T) {
+	t.Setenv("OFFIDIA_AUTH", "basic")
+	p := t.TempDir() + "/secret"
+	if err := os.WriteFile(p, make([]byte, 4097), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{p, "/dev/null", t.TempDir()} {
+		t.Setenv("OFFIDIA_PASSWORD_FILE", path)
+		if _, err := configure(); err == nil {
+			t.Fatalf("accepted %s", path)
+		}
+	}
+}
