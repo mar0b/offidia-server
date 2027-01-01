@@ -134,3 +134,38 @@ func TestChunkBoundaries(t *testing.T) {
 		}
 	}
 }
+
+// Mirror an offline restore. The replacement must not share the backup inode.
+func TestOfflineRestore(t *testing.T) {
+	s := fresh(t)
+	dir := s.dir.Name()
+	original := s.tag
+	if _, err := s.save(t.Context(), strings.NewReader(sample), s.tag); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.dir.Close(); err != nil {
+		t.Fatal(err)
+	}
+	bak := s.path + ".bak"
+	restored := s.path + ".restore"
+	if err := os.WriteFile(restored, read(t, bak), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(restored, s.path); err != nil {
+		t.Fatal(err)
+	}
+	again, err := initialize(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer again.dir.Close()
+	if again.tag != original || !bytes.Equal(seed, read(t, s.path)) || !bytes.Equal(seed, read(t, bak)) {
+		t.Fatal("restore changed document or backup")
+	}
+	if _, err = again.save(t.Context(), strings.NewReader(sample), again.tag); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(seed, read(t, bak)) {
+		t.Fatal("restored version missing from backup")
+	}
+}

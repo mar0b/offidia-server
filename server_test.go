@@ -283,3 +283,30 @@ func TestAnonymousProxy(t *testing.T) {
 	send("PUT", url, host, origin, site, tag, 412)
 	send("PUT", url, host+":8443", origin+":8443", site, next, 204)
 }
+
+// Native mobile sync reads the full shell before a conditional upload.
+func TestMobileSync(t *testing.T) {
+	a := app(t)
+	first := a.request("GET", url, "")
+	tag := first.Header().Get("ETag")
+	if first.Code != 200 || tag == "" || strings.HasPrefix(tag, "W/") {
+		t.Fatal("no strong ETag")
+	}
+	if a.request("GET", url, "", "If-None-Match", tag).Code != 304 {
+		t.Fatal("unchanged document downloaded")
+	}
+	current := a.request("GET", url, "", "Cache-Control", "no-cache")
+	updated := strings.Replace(current.Body.String(), "</html>", "<!-- sync --></html>", 1)
+	put := a.request("PUT", url, updated, "If-Match", current.Header().Get("ETag"), "Content-Type", "text/html; charset=utf-8")
+	next := put.Header().Get("ETag")
+	if put.Code != 204 || next == tag || next == "" {
+		t.Fatal("missing updated ETag")
+	}
+	if a.request("PUT", url, first.Body.String(), "If-Match", tag).Code != 412 {
+		t.Fatal("stale upload accepted")
+	}
+	sync := a.request("GET", url, "", "If-None-Match", tag)
+	if sync.Code != 200 || sync.Header().Get("ETag") != next || sync.Body.String() != updated {
+		t.Fatal("mobile refresh lost content")
+	}
+}

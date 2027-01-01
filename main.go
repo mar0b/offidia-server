@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -14,7 +15,24 @@ import (
 
 const upstream = "1.4.326"
 
-var version = "dev"
+var (
+	version  = "dev"
+	revision = "unknown"
+)
+
+func shortRevision() string {
+	return revision[:min(len(revision), 12)]
+}
+
+func logReady(log *slog.Logger, c config, addr string) {
+	auth := "basic"
+	if c.anonymous {
+		auth = "none"
+	}
+	log.Info("notebook ready", "version", version, "revision", shortRevision(),
+		"offidia", upstream, "listen", addr, "auth", auth,
+		"max_size", fmt.Sprintf("%dMiB", c.limit>>20), "backup", true)
+}
 
 func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
@@ -28,7 +46,7 @@ func run() error {
 	if len(os.Args) == 2 {
 		switch os.Args[1] {
 		case "version":
-			fmt.Println("offidia-server", version, "Offidia", upstream)
+			fmt.Printf("offidia-server %s (%s)\nOffidia %s\n", version, shortRevision(), upstream)
 			return nil
 		case "health":
 			client := http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -58,12 +76,17 @@ func run() error {
 		return err
 	}
 	defer data.dir.Close()
-	slog.Info("notebook ready", "version", version, "offidia", upstream, "listen", "0.0.0.0:8080")
+
 	srv := http.Server{Addr: "0.0.0.0:8080", Handler: &server{config: c, data: data, uploads: make(chan struct{}, 2)}, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 5 * time.Minute, WriteTimeout: 6 * time.Minute, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	listener, err := net.Listen("tcp", srv.Addr)
+	if err != nil {
+		return err
+	}
+	logReady(slog.Default(), c, srv.Addr)
 	done := make(chan error, 1)
-	go func() { done <- srv.ListenAndServe() }()
+	go func() { done <- srv.Serve(listener) }()
 	select {
 	case err := <-done:
 		return err
