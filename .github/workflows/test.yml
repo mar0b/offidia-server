@@ -1,6 +1,10 @@
 name: Test
 on:
   pull_request:
+    # Check offidia dispatches Test for the exact bot commit. A second
+    # pull_request run created by GITHUB_TOKEN would wait for approval.
+    paths-ignore:
+      - offidia.lock
   workflow_call:
   workflow_dispatch:
 permissions:

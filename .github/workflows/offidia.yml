@@ -65,7 +65,8 @@ jobs:
           commit-message: Update offidia to ${{ env.TAG }}
           title: Update offidia to ${{ env.TAG }}
           body: |
-            Review the [upstream release](https://github.com/cr545l/offidia/releases/tag/${{ env.TAG }}) and the Test run for this commit before merging.
+            Review the [upstream release](https://github.com/cr545l/offidia/releases/tag/${{ env.TAG }}) before merging.
+            Wait for the [automatic Test run](${{ github.server_url }}/${{ github.repository }}/actions/workflows/test.yml?query=branch%3Abot%2Foffidia+event%3Aworkflow_dispatch) for the latest commit to pass.
             The server only uses the new template for empty volumes.
 
   dispatch:
