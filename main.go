@@ -46,7 +46,7 @@ func run() error {
 	if len(os.Args) == 2 {
 		switch os.Args[1] {
 		case "version":
-			fmt.Printf("offidia-server %s (%s)\nOffidia %s\n", version, shortRevision(), upstream)
+			fmt.Printf("offidia-server %s (%s)\noffidia %s\n", version, shortRevision(), upstream)
 			return nil
 		case "health":
 			client := http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}

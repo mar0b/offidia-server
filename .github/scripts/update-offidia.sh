@@ -25,5 +25,5 @@ curl -fsSL --retry 3 "$repo/releases/download/$tag/offidia.html" > "$tmp/offidia
 grep -Fxq "const APP_VERSION = '$version'" "$tmp/offidia.html"
 cp "$tmp/offidia.html" "$tmp/offidia.sha256" .
 sed -i "s/^const upstream = .*/const upstream = \"$version\"/" main.go
-echo "Updated Offidia $current to $version"
+echo "Updated offidia $current to $version"
 if [[ -n ${GITHUB_OUTPUT:-} ]]; then echo "tag=$tag" >> "$GITHUB_OUTPUT"; fi

@@ -21,7 +21,7 @@ var seed []byte
 const document = "offidia.html"
 
 var (
-	invalid = errors.New("invalid or incomplete Offidia HTML")
+	invalid = errors.New("invalid or incomplete offidia HTML")
 	stale   = errors.New("version conflict")
 )
 

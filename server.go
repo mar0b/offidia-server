@@ -85,7 +85,7 @@ func (a *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if !a.authorized(r) {
 		slog.Warn("authentication failed")
-		h.Set("WWW-Authenticate", `Basic realm="Offidia", charset="UTF-8"`)
+		h.Set("WWW-Authenticate", `Basic realm="offidia", charset="UTF-8"`)
 		w.WriteHeader(401)
 		return
 	}

@@ -1,6 +1,6 @@
 services:
   offidia:
-    image: ${OFFIDIA_IMAGE:-ghcr.io/mar0b/offidia-server:1}
+    image: ${OFFIDIA_IMAGE:-ghcr.io/mar0b/offidia-server:main}
     ports:
       - "127.0.0.1:8080:8080"
     volumes:

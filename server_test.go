@@ -191,7 +191,7 @@ func TestUploadLimit(t *testing.T) {
 
 func TestEmbeddedRelease(t *testing.T) {
 	if !strings.Contains(string(seed), "const APP_VERSION = '"+upstream+"'\n") {
-		t.Fatal("embedded Offidia version does not match main.go")
+		t.Fatal("embedded offidia version does not match main.go")
 	}
 	if fmt.Sprintf("%x  offidia.html\n", sha256.Sum256(seed)) != string(read(t, "offidia.sha256")) {
 		t.Fatal("embedded release checksum")
@@ -201,7 +201,7 @@ func TestEmbeddedRelease(t *testing.T) {
 func TestAnonymousHosts(t *testing.T) {
 	t.Setenv("OFFIDIA_AUTH", "none")
 	t.Setenv("OFFIDIA_MAX_SIZE", "128MiB")
-	for _, list := range []string{"", "offidia.lan", " Offidia.LAN , notes.home.arpa , OFFIDIA.lan "} {
+	for _, list := range []string{"", "offidia.lan", " oFfIdIa.LAN , notes.home.arpa , OFFIDIA.lan "} {
 		t.Setenv("OFFIDIA_ALLOWED_HOSTS", list)
 		c, err := configure()
 		if err != nil {

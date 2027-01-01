@@ -1,8 +1,7 @@
-name: Release
+name: Publish offidia image
 on:
   push:
     branches: [main]
-    tags: ['v*.*.*']
 concurrency:
   group: release-${{ github.ref }}
 permissions:
@@ -12,9 +11,6 @@ jobs:
     uses: ./.github/workflows/test.yml
   publish:
     needs: verify
-    outputs:
-      version: ${{ steps.release.outputs.version }}
-      digest: ${{ steps.build.outputs.digest }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -24,19 +20,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - id: release
-        run: bash .github/scripts/release-version.sh
-      - name: Avoid republishing an existing release or a superseded main
-        if: github.ref == 'refs/heads/main'
-        env:
-          VERSION: ${{ steps.release.outputs.version }}
+      - name: Check main and determine image tags
+        id: image
         run: |
           set -euo pipefail
-          refs=$(git ls-remote --refs origin refs/heads/main "refs/tags/v$VERSION")
-          test "$refs" = "$GITHUB_SHA"$'\trefs/heads/main' || {
-            echo "main has advanced or v$VERSION already exists. Refusing to overwrite."
-            exit 1
-          }
+          head=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
+          test "$head" = "$GITHUB_SHA" || { echo "main has advanced"; exit 1; }
+          bash .github/scripts/image-tags.sh
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -44,17 +34,6 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
-        id: meta
-        with:
-          images: ghcr.io/mar0b/offidia-server
-          flavor: latest=auto
-          tags: |
-            type=raw,value=${{ steps.release.outputs.version }},enable=${{ github.ref_type == 'branch' }},priority=900
-            type=ref,event=branch
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         id: build
         with:
@@ -62,10 +41,9 @@ jobs:
           file: Containerfile
           platforms: linux/amd64,linux/arm64
           build-args: |
-            VERSION=${{ steps.release.outputs.version }}
+            VERSION=${{ steps.image.outputs.version }}
             REVISION=${{ github.sha }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+          tags: ${{ steps.image.outputs.tags }}
           push: true
           sbom: true
           provenance: mode=max
@@ -73,20 +51,3 @@ jobs:
       - run: cosign sign --yes "ghcr.io/mar0b/offidia-server@$DIGEST"
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
-
-  release:
-    if: github.ref == 'refs/heads/main'
-    needs: publish
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - name: Create numbered release for the signed image
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          VERSION: ${{ needs.publish.outputs.version }}
-          DIGEST: ${{ needs.publish.outputs.digest }}
-        run: |
-          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "Offidia Server $VERSION" \
-            --generate-notes --latest=false --notes "ghcr.io/mar0b/offidia-server:$VERSION@$DIGEST"

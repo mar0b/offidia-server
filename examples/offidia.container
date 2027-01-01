@@ -1,8 +1,8 @@
 [Unit]
-Description=Offidia Server
+Description=offidia-server
 
 [Container]
-Image=ghcr.io/mar0b/offidia-server:1
+Image=ghcr.io/mar0b/offidia-server:main
 ContainerName=offidia
 Network=backend
 UserNS=keep-id:uid=65532,gid=65532

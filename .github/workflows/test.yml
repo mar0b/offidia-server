@@ -22,7 +22,7 @@ jobs:
           cache: false
       - run: |
           bash tests/update.sh
-          bash tests/release.sh
+          bash tests/image-tags.sh
           sha256sum -c offidia.sha256
           test -z "$(gofmt -l *.go)"
           go vet ./...
@@ -33,7 +33,9 @@ jobs:
           docker build -f Containerfile -t offidia:first .
           docker build -f Containerfile --build-arg VERSION=next --build-arg REVISION="$GITHUB_SHA" -t offidia:next .
           test "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' offidia:next)" = "$GITHUB_SHA"
-          test "$(docker run --rm offidia:next version | head -n1)" = "offidia-server next (${GITHUB_SHA:0:12})"
+          editor=$(sed -n 's/^const upstream = "\(.*\)"$/\1/p' main.go)
+          expected=$(printf 'offidia-server next (%s)\noffidia %s' "${GITHUB_SHA:0:12}" "$editor")
+          test "$(docker run --rm offidia:next version)" = "$expected"
           if git cat-file -e HEAD^:offidia.html 2>/dev/null && ! git diff --quiet HEAD^ HEAD -- offidia.html; then
             git show HEAD^:offidia.html > "$RUNNER_TEMP/previous.html"
             export PREVIOUS_HTML="$RUNNER_TEMP/previous.html"
