@@ -2,8 +2,8 @@
 
 # offidia-server
 
-Host your own [offidia](https://github.com/cr545l/offidia) notebook.<br>
-Write in your browser. The server saves your notes in one HTML file.
+[**offidia**](https://github.com/cr545l/offidia) by [Dong-hun. Lim](https://github.com/cr545l) keeps your notes and the editor in one HTML file.<br>
+This unofficial server lets you open that file in your browser and save changes back to your own machine.
 
 [![Build status](https://img.shields.io/github/actions/workflow/status/mar0b/offidia-server/release.yml?branch=main&style=flat&logo=githubactions&logoColor=white&label=build)](https://github.com/mar0b/offidia-server/actions/workflows/release.yml)
 [![Container on GHCR](https://img.shields.io/badge/ghcr.io-offidia--server-2563eb?logo=docker&logoColor=white)](https://github.com/mar0b/offidia-server/pkgs/container/offidia-server)
@@ -15,6 +15,8 @@ Write in your browser. The server saves your notes in one HTML file.
 </div>
 
 ![The Website redesign page in the offidia demo notebook, with the page list on the left and Edit at the top right](docs/offidia.png)
+
+*The editor and sample notebook shown above are part of [offidia](https://github.com/cr545l/offidia). You can also [download offidia](https://github.com/cr545l/offidia/releases/latest) and use it offline without a server.*
 
 ## Quick start
 
@@ -184,6 +186,6 @@ bash scripts/fetch-offidia.sh &&
 
 <div align="center">
 
-[Podman Quadlet](examples/offidia.container) · Unofficial community project · [Server license](LICENSE) · [offidia license](LICENSE.offidia)
+[Original offidia project](https://github.com/cr545l/offidia) · [Server license](LICENSE) · [offidia license](LICENSE.offidia)
 
 </div>
