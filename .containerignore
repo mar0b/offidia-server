@@ -2,7 +2,9 @@
 !*.go
 *_test.go
 !go.mod
-!LICENSE*
-!offidia.html
-!offidia.sha256
+!LICENSE
+!LICENSE.offidia
+!offidia.lock
+!scripts/fetch-offidia.sh
+!.cache/offidia.html
 !Containerfile

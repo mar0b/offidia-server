@@ -42,10 +42,7 @@ jobs:
         with:
           branch: ${{ env.BRANCH }}
           base: main
-          add-paths: |
-            main.go
-            offidia.html
-            offidia.sha256
+          add-paths: offidia.lock
           commit-message: Update offidia to ${{ steps.update.outputs.tag }}
           title: Update offidia to ${{ steps.update.outputs.tag }}
           body: |

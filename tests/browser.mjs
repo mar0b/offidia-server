@@ -58,7 +58,7 @@ async function tab(){
   throw Error('DAV connection failed')
 }
 try{
-  const candidate=readFileSync('offidia.html','utf8')
+  const candidate=readFileSync('.cache/offidia.html','utf8')
   const version=html=>html.match(/^const APP_VERSION = '([^']+)'/m)[1]
   const previous=process.env.PREVIOUS_HTML ? readFileSync(process.env.PREVIOUS_HTML,'utf8') : candidate
   if(previous!==candidate){

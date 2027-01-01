@@ -17,7 +17,7 @@ import (
 	"syscall"
 )
 
-//go:embed offidia.html
+//go:embed .cache/offidia.html
 var seed []byte
 
 const (

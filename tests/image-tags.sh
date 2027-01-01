@@ -7,7 +7,7 @@ cd "$tmp"
 export GITHUB_OUTPUT=$tmp/output GITHUB_REF=refs/heads/main GITHUB_RUN_NUMBER=17
 image=ghcr.io/mar0b/offidia-server
 check() {
-  echo "const upstream = \"$1\"" >main.go
+  echo "$1 checksum" >offidia.lock
   : > "$GITHUB_OUTPUT"
   bash "$script"
   diff -u - "$GITHUB_OUTPUT" <<EXPECTED
@@ -26,6 +26,6 @@ reject() {
 GITHUB_REF=refs/tags/v1.0.0 reject
 GITHUB_REF=refs/heads/feature reject
 GITHUB_RUN_NUMBER=0 reject
-echo 'const upstream = "unknown"' >main.go
+echo unknown >offidia.lock
 reject
 echo 'Image tag checks passed'

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -9,11 +10,16 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 )
 
-const upstream = "1.4.326"
+//go:generate bash scripts/fetch-offidia.sh
+//go:embed offidia.lock
+var editorLock string
+
+var upstream, _, _ = strings.Cut(editorLock, " ")
 
 var (
 	version  = "dev"

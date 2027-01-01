@@ -192,9 +192,9 @@ func TestUploadLimit(t *testing.T) {
 
 func TestEmbeddedRelease(t *testing.T) {
 	if !strings.Contains(string(seed), "const APP_VERSION = '"+upstream+"'\n") {
-		t.Fatal("embedded offidia version does not match main.go")
+		t.Fatal("embedded offidia version does not match offidia.lock")
 	}
-	if fmt.Sprintf("%x  offidia.html\n", sha256.Sum256(seed)) != string(read(t, "offidia.sha256")) {
+	if fmt.Sprintf("%s %x\n", upstream, sha256.Sum256(seed)) != editorLock {
 		t.Fatal("embedded release checksum")
 	}
 }

@@ -4,6 +4,8 @@ set -euo pipefail
 script=$PWD/.github/scripts/update-offidia.sh
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+mkdir "$tmp/scripts"
+cp scripts/fetch-offidia.sh "$tmp/scripts/"
 cd "$tmp"
 export GITHUB_OUTPUT=$tmp/output
 cat >curl <<'MOCK'
@@ -31,16 +33,15 @@ reject() {
   sha256sum --quiet -c snapshot
 }
 
-echo 'const upstream = "1.0.9"' > main.go
 release 1.0.9
-cp candidate offidia.html
-sha256sum offidia.html >offidia.sha256
+echo "1.0.9 $digest" >offidia.lock
 release 1.0.10
 bash "$script"
-cmp candidate offidia.html
-grep -Fxq 'const upstream = "1.0.10"' main.go
+grep -Fxq "1.0.10 $digest" offidia.lock
+bash scripts/fetch-offidia.sh
+cmp candidate .cache/offidia.html
 grep -Fxq 'tag=v1.0.10' output
-sha256sum main.go offidia.html offidia.sha256 output >snapshot
+sha256sum offidia.lock .cache/offidia.html output >snapshot
 bash "$script"
 sha256sum --quiet -c snapshot
 

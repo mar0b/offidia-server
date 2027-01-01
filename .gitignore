@@ -7,3 +7,7 @@
 /*.md
 /*.test
 /coverage.out
+
+# Generated editor cache and legacy local template
+/.cache/
+/offidia.html

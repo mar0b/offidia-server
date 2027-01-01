@@ -25,10 +25,10 @@ start() {
 }
 digest() { curl -fsS "$url" | sha256sum | cut -d' ' -f1; }
 start "$1"
-test "$(digest)" = "$(cut -d' ' -f1 offidia.sha256)"
+test "$(digest)" = "$(cut -d' ' -f2 offidia.lock)"
 timeout 75 node tests/browser.mjs
 saved=$(digest)
-test "$saved" != "$(cut -d' ' -f1 offidia.sha256)"
+test "$saved" != "$(cut -d' ' -f2 offidia.lock)"
 "$engine" restart "$name"
 ready
 test "$(digest)" = "$saved"

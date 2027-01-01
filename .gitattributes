@@ -1,1 +1,2 @@
-offidia.html -text -diff
+*.sh text eol=lf
+offidia.lock text eol=lf
