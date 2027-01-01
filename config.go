@@ -50,7 +50,7 @@ func configure() (config, error) {
 	size := env("MAX_SIZE", "128MiB")
 	n, err := strconv.ParseUint(strings.TrimSuffix(size, "MiB"), 10, 43)
 	if err != nil || !strings.HasSuffix(size, "MiB") || n<<20 < uint64(len(seed)) {
-		return c, errors.New("OFFIDIA_MAX_SIZE must be whole MiB large enough for the embedded document")
+		return c, fmt.Errorf("OFFIDIA_MAX_SIZE must be whole MiB, at least %dMiB for this template", (len(seed)+(1<<20)-1)>>20)
 	}
 	c.limit = int64(n << 20)
 	switch env("AUTH", "basic") {
@@ -75,28 +75,36 @@ func configure() (config, error) {
 	if user == "" || strings.ContainsAny(user, ":\r\n") {
 		return c, errors.New("invalid OFFIDIA_USERNAME")
 	}
-	// Nonblocking open prevents startup hanging on a misconfigured FIFO.
-	file, err := os.OpenFile(env("PASSWORD_FILE", "/run/secrets/offidia-password"), os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	password, err := loadPassword(env("PASSWORD_FILE", "/run/secrets/offidia-password"))
 	if err != nil {
-		return c, errors.New("cannot open OFFIDIA_PASSWORD_FILE; check the secret mount and permissions")
+		return c, err
+	}
+	c.user = sha256.Sum256([]byte(user))
+	c.password = password
+	return c, nil
+}
+
+func loadPassword(path string) ([32]byte, error) {
+	// Nonblocking open prevents startup hanging on a misconfigured FIFO.
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return [32]byte{}, errors.New("cannot open OFFIDIA_PASSWORD_FILE; check the secret mount and permissions")
 	}
 	defer file.Close()
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() {
-		return c, errors.New("OFFIDIA_PASSWORD_FILE must point to a regular file")
+		return [32]byte{}, errors.New("OFFIDIA_PASSWORD_FILE must point to a regular file")
 	}
 	const maxSecret = 4096
 	b, err := io.ReadAll(io.LimitReader(file, maxSecret+1))
 	if err != nil || len(b) > maxSecret {
-		return c, errors.New("OFFIDIA_PASSWORD_FILE must be readable and at most 4096 bytes")
+		return [32]byte{}, errors.New("OFFIDIA_PASSWORD_FILE must be readable and at most 4096 bytes")
 	}
 	pass := strings.TrimSuffix(strings.TrimSuffix(string(b), "\n"), "\r")
 	if strings.TrimSpace(pass) == "" || strings.ContainsAny(pass, "\r\n") {
-		return c, errors.New("OFFIDIA_PASSWORD_FILE must contain a readable, nonempty single-line secret")
+		return [32]byte{}, errors.New("OFFIDIA_PASSWORD_FILE must contain a readable, nonempty single-line secret")
 	}
-	c.user = sha256.Sum256([]byte(user))
-	c.password = sha256.Sum256([]byte(pass))
-	return c, nil
+	return sha256.Sum256([]byte(pass)), nil
 }
 
 func (c config) authorized(r *http.Request) bool {

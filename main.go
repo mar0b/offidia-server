@@ -49,7 +49,11 @@ func run() error {
 			fmt.Printf("offidia-server %s (%s)\noffidia %s\n", version, shortRevision(), upstream)
 			return nil
 		case "health":
-			client := http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+			client := http.Client{
+				Timeout:       3 * time.Second,
+				Transport:     &http.Transport{},
+				CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+			}
 			res, err := client.Get("http://127.0.0.1:8080/healthz")
 			if err != nil {
 				return err
@@ -77,7 +81,15 @@ func run() error {
 	}
 	defer data.dir.Close()
 
-	srv := http.Server{Addr: "0.0.0.0:8080", Handler: &server{config: c, data: data, uploads: make(chan struct{}, 2)}, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 5 * time.Minute, WriteTimeout: 6 * time.Minute, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
+	srv := http.Server{
+		Addr:              "0.0.0.0:8080",
+		Handler:           &server{config: c, data: data, uploads: make(chan struct{}, 2)},
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       5 * time.Minute,
+		WriteTimeout:      6 * time.Minute,
+		IdleTimeout:       time.Minute,
+		MaxHeaderBytes:    16 << 10,
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	listener, err := net.Listen("tcp", srv.Addr)
